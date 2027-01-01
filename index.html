@@ -236,12 +236,26 @@
             optionalServices: [SERVICE_UUID],
           });
         }
-        if (!disconnectListenerAttached) {
-          device.addEventListener("gattserverdisconnected", onDisconnected);
-          disconnectListenerAttached = true;
-        }
+        await connectToDevice();
+      } catch (err) {
+        // Se l'utente annulla il selettore, device resta null e si riparte da zero.
+        if (err.name === "NotFoundError" && !device?.gatt?.connected) device = null;
+        log(`Errore connessione: ${err.message}`);
+        setStatus("Errore", "err");
+        connected = false;
+      } finally {
+        busy = false;
+        refreshControls();
+      }
+    }
 
-        setStatus("Connessione…", "warn");
+    async function connectToDevice() {
+      if (!disconnectListenerAttached) {
+        device.addEventListener("gattserverdisconnected", onDisconnected);
+        disconnectListenerAttached = true;
+      }
+
+      setStatus("Connessione…", "warn");
         const server = await device.gatt.connect();
         const service = await server.getPrimaryService(SERVICE_UUID);
 
@@ -258,17 +272,56 @@
           }
         }
 
-        connected = true;
-        setStatus("Connesso", "ok");
-        log("Connesso e sottoscritto alle notifiche.");
-        await readTemperatures();
-        await readLedStates();
+      connected = true;
+      setStatus("Connesso", "ok");
+      log("Connesso e sottoscritto alle notifiche.");
+      await readTemperatures();
+      await readLedStates();
+    }
+
+    // Riconnessione automatica dopo un refresh: se il browser espone
+    // getDevices() (in Chrome è ancora dietro flag) e "scalda" è già stato
+    // autorizzato in passato, ci ricolleghiamo senza aprire il selettore.
+    // Se non è disponibile o il dispositivo non è vicino, non succede nulla
+    // e resta il pulsante Connetti BLE.
+    async function tryAutoReconnect() {
+      if (!navigator.bluetooth?.getDevices || !window.isSecureContext) return;
+      try {
+        const known = await navigator.bluetooth.getDevices();
+        const found = known.find((d) => d.name === BLE_NAME);
+        if (!found) return;
+        device = found;
+        busy = true;
+        refreshControls();
+        setStatus("Riconnessione…", "warn");
+        log(`Dispositivo "${BLE_NAME}" già autorizzato: riconnessione automatica…`);
+
+        if (device.watchAdvertisements) {
+          // Chrome vuole vedere un advertisement prima di collegarsi a un
+          // dispositivo recuperato con getDevices().
+          await new Promise((resolve, reject) => {
+            const controller = new AbortController();
+            const timer = setTimeout(() => {
+              controller.abort();
+              reject(new Error("nessun advertisement entro 10 secondi"));
+            }, 10000);
+            device.addEventListener("advertisementreceived", () => {
+              clearTimeout(timer);
+              controller.abort();
+              resolve();
+            }, { once: true });
+            device.watchAdvertisements({ signal: controller.signal }).catch((err) => {
+              clearTimeout(timer);
+              reject(err);
+            });
+          });
+        }
+
+        await connectToDevice();
       } catch (err) {
-        // Se l'utente annulla il selettore, device resta null e si riparte da zero.
-        if (err.name === "NotFoundError" && !device?.gatt?.connected) device = null;
-        log(`Errore connessione: ${err.message}`);
-        setStatus("Errore", "err");
         connected = false;
+        setStatus("Disconnesso", "");
+        log(`Riconnessione automatica non riuscita (${err.message}): tocca Connetti BLE.`);
       } finally {
         busy = false;
         refreshControls();
@@ -340,6 +393,7 @@
     }
 
     refreshControls();
+    tryAutoReconnect();
   </script>
 </body>
 </html>
