@@ -1,4 +1,4 @@
-const CACHE = "scalda-ble-v2";
+const CACHE = "scalda-ble-v3";
 const ASSETS = [
   "./",
   "./index.html",
