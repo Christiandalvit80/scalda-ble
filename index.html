@@ -1,0 +1,345 @@
+<!doctype html>
+<html lang="it">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="theme-color" content="#0f172a" />
+  <title>Scalda — Controllo BLE</title>
+  <link rel="manifest" href="./manifest.webmanifest" />
+  <link rel="icon" type="image/svg+xml" href="./icons/icon.svg" />
+  <link rel="apple-touch-icon" href="./icons/icon.svg" />
+  <style>
+    :root {
+      --bg: #0f172a; --card: #1e293b; --text: #f8fafc; --muted: #94a3b8;
+      --accent: #38bdf8; --ok: #22c55e; --warn: #f59e0b; --err: #ef4444; --border: #334155;
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; background: var(--bg); color: var(--text); padding: 20px; }
+    .wrap { max-width: 720px; margin: 0 auto; display: grid; gap: 16px; }
+    .card { background: var(--card); border: 1px solid var(--border); border-radius: 14px; padding: 18px; }
+    .row { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; justify-content: space-between; }
+    .actions { margin-top: 14px; justify-content: flex-start; }
+    h1 { margin: 0; font-size: 1.35rem; }
+    .sub { color: var(--muted); font-size: 0.9rem; margin-top: 4px; }
+    button { border: 0; border-radius: 10px; padding: 10px 16px; font-weight: 600; cursor: pointer; background: var(--accent); color: #06202e; }
+    button.secondary { background: #334155; color: var(--text); }
+    button.danger { background: var(--err); color: #fff; }
+    button:disabled { opacity: 0.45; cursor: not-allowed; }
+    button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+    .badge { display: inline-flex; align-items: center; gap: 8px; padding: 6px 12px; border-radius: 999px; background: #0f172a; border: 1px solid var(--border); font-size: 0.85rem; }
+    .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--muted); flex: none; }
+    .dot.ok { background: var(--ok); }
+    .dot.warn { background: var(--warn); }
+    .dot.err { background: var(--err); }
+    .temp-box { display: flex; align-items: baseline; gap: 12px; margin-top: 10px; }
+    .temp-val { font-size: 3rem; font-weight: 700; line-height: 1; font-variant-numeric: tabular-nums; }
+    .leds { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 12px; margin-top: 12px; }
+    .led-item { background: #0f172a; border: 1px solid var(--border); border-radius: 12px; padding: 14px; display: flex; flex-direction: column; gap: 10px; }
+    .led-state { font-size: 0.85rem; color: var(--muted); font-weight: 700; }
+    .led-state.on { color: var(--ok); }
+    .log { background: #090d16; border: 1px solid var(--border); border-radius: 10px; padding: 12px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.8rem; max-height: 200px; overflow: auto; white-space: pre-wrap; word-break: break-word; }
+    .small-btn { padding: 6px 10px; font-size: 0.8rem; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="card">
+      <div class="row">
+        <div>
+          <h1>Scalda — Controllo BLE</h1>
+          <div class="sub">PWA · Dispositivo target: <strong>scalda</strong> · Servizio <code>a7c10000-...</code></div>
+        </div>
+        <div class="badge" role="status" aria-live="polite">
+          <span id="statusDot" class="dot"></span>
+          <span id="statusText">Disconnesso</span>
+        </div>
+      </div>
+      <div class="row actions">
+        <button id="btnConnect">Connetti BLE</button>
+        <button id="btnDisconnect" class="danger" disabled>Disconnetti</button>
+        <button id="btnReadTemp" class="secondary" disabled>Leggi temperature</button>
+        <button id="btnAllOff" class="secondary" disabled>Spegni tutti i LED</button>
+        <button id="btnInstall" class="secondary" hidden>Installa app</button>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="row">
+        <strong>Temperatura sonda NTC</strong>
+        <span id="tempMeta" class="sub">In attesa di dati…</span>
+      </div>
+      <div class="temp-box">
+        <div id="tempVal" class="temp-val">--.-</div>
+        <div class="sub">°C (notifiche + lettura GATT)</div>
+      </div>
+      <div id="tempAlt" class="sub">Caratteristica TEMP: --</div>
+    </div>
+
+    <div class="card">
+      <strong>Controllo LED esterni</strong>
+      <div class="leds">
+        <div class="led-item">
+          <div class="row"><strong>LED 1</strong><span id="ledState0" class="led-state">OFF</span></div>
+          <button id="btnLed0" class="secondary" disabled>Accendi</button>
+        </div>
+        <div class="led-item">
+          <div class="row"><strong>LED 2</strong><span id="ledState1" class="led-state">OFF</span></div>
+          <button id="btnLed1" class="secondary" disabled>Accendi</button>
+        </div>
+        <div class="led-item">
+          <div class="row"><strong>LED 3</strong><span id="ledState2" class="led-state">OFF</span></div>
+          <button id="btnLed2" class="secondary" disabled>Accendi</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="row" style="margin-bottom: 8px;">
+        <strong>Log BLE</strong>
+        <button id="btnClearLog" class="secondary small-btn">Pulisci</button>
+      </div>
+      <div id="log" class="log" aria-live="polite"></div>
+    </div>
+  </div>
+
+  <script>
+    "use strict";
+
+    const BLE_NAME = "scalda";
+    const SERVICE_UUID = "a7c10000-5d3e-4a8b-9c11-2f6b0e7d1000";
+    const UUID_TEMP = "a7c10001-5d3e-4a8b-9c11-2f6b0e7d1000";
+    const UUID_NTC  = "a7c10007-5d3e-4a8b-9c11-2f6b0e7d1000";
+    const UUID_LED  = [
+      "a7c10004-5d3e-4a8b-9c11-2f6b0e7d1000",
+      "a7c10005-5d3e-4a8b-9c11-2f6b0e7d1000",
+      "a7c10006-5d3e-4a8b-9c11-2f6b0e7d1000",
+    ];
+    const MAX_LOG_LINES = 200;
+
+    let device = null;
+    let charTemp = null;
+    let charNtc = null;
+    let charLeds = [null, null, null];
+    let ledStates = [0, 0, 0];
+    let connected = false;
+    let busy = false;
+    let disconnectListenerAttached = false;
+    let deferredInstallPrompt = null;
+
+    const el = (id) => document.getElementById(id);
+    const decoder = new TextDecoder("utf-8");
+
+    function log(msg) {
+      const box = el("log");
+      const ts = new Date().toLocaleTimeString("it-IT");
+      const lines = (box.textContent + `[${ts}] ${msg}\n`).split("\n");
+      box.textContent = lines.slice(-MAX_LOG_LINES).join("\n");
+      box.scrollTop = box.scrollHeight;
+    }
+
+    function setStatus(text, state) {
+      el("statusText").textContent = text;
+      el("statusDot").className = "dot" + (state ? ` ${state}` : "");
+    }
+
+    function refreshControls() {
+      el("btnConnect").disabled = connected || busy;
+      el("btnConnect").textContent = device && !connected ? "Riconnetti BLE" : "Connetti BLE";
+      el("btnDisconnect").disabled = !connected || busy;
+      el("btnReadTemp").disabled = !connected || busy;
+      el("btnAllOff").disabled = !connected || busy;
+      for (let i = 0; i < 3; i++) el(`btnLed${i}`).disabled = !connected || busy;
+    }
+
+    function renderLed(index, state) {
+      ledStates[index] = state ? 1 : 0;
+      const label = el(`ledState${index}`);
+      label.textContent = ledStates[index] ? "ON" : "OFF";
+      label.classList.toggle("on", !!ledStates[index]);
+      el(`btnLed${index}`).textContent = ledStates[index] ? "Spegni" : "Accendi";
+    }
+
+    function formatTemp(text) {
+      const normalized = text.replace(",", ".").replace(/°?c$/i, "").trim();
+      const value = Number(normalized);
+      return Number.isFinite(value) && normalized !== "" ? value.toFixed(1) : text.slice(0, 24);
+    }
+
+    // NTC e TEMP sono mostrate separatamente: prima si sovrascrivevano a vicenda
+    // sullo stesso numero, quindi il valore grande non era necessariamente la NTC.
+    function handleTempValue(dataView, label, source) {
+      const raw = new Uint8Array(dataView.buffer, dataView.byteOffset, dataView.byteLength);
+      const text = decoder.decode(raw).replace(/\0/g, "").trim();
+      if (!text) return;
+      const shown = formatTemp(text);
+      if (label === "NTC") {
+        el("tempVal").textContent = shown;
+        el("tempMeta").textContent = `Aggiornato via ${source} alle ${new Date().toLocaleTimeString("it-IT")}`;
+      } else {
+        el("tempAlt").textContent = `Caratteristica TEMP: ${shown} °C`;
+      }
+    }
+
+    async function readTemperatures() {
+      for (const [label, ch] of [["NTC", charNtc], ["TEMP", charTemp]]) {
+        if (!ch) continue;
+        try {
+          handleTempValue(await ch.readValue(), label, `lettura ${label}`);
+        } catch (err) {
+          log(`Lettura ${label} non riuscita: ${err.message}`);
+        }
+      }
+    }
+
+    async function readLedStates() {
+      for (let i = 0; i < 3; i++) {
+        if (!charLeds[i]) continue;
+        try {
+          const val = await charLeds[i].readValue();
+          renderLed(i, val.byteLength > 0 && val.getUint8(0) !== 0 ? 1 : 0);
+        } catch (err) {
+          log(`Lettura LED ${i + 1} non riuscita: ${err.message}`);
+        }
+      }
+    }
+
+    function onDisconnected() {
+      connected = false;
+      busy = false;
+      charTemp = null;
+      charNtc = null;
+      charLeds = [null, null, null];
+      for (let i = 0; i < 3; i++) renderLed(i, 0);
+      setStatus("Disconnesso", "");
+      refreshControls();
+      log("Dispositivo disconnesso.");
+    }
+
+    async function connectBle() {
+      if (!navigator.bluetooth) {
+        alert("Web Bluetooth non supportato in questo browser. Usa Chrome/Edge su Android, Windows, macOS o Linux, servendo la pagina via HTTPS o localhost.");
+        return;
+      }
+      if (!window.isSecureContext) {
+        alert("Web Bluetooth richiede un contesto sicuro: apri la pagina via HTTPS oppure da localhost.");
+        return;
+      }
+
+      busy = true;
+      refreshControls();
+      try {
+        if (!device) {
+          setStatus("Ricerca…", "warn");
+          log(`Ricerca dispositivo "${BLE_NAME}"…`);
+          device = await navigator.bluetooth.requestDevice({
+            filters: [{ name: BLE_NAME }],
+            optionalServices: [SERVICE_UUID],
+          });
+        }
+        if (!disconnectListenerAttached) {
+          device.addEventListener("gattserverdisconnected", onDisconnected);
+          disconnectListenerAttached = true;
+        }
+
+        setStatus("Connessione…", "warn");
+        const server = await device.gatt.connect();
+        const service = await server.getPrimaryService(SERVICE_UUID);
+
+        charTemp = await service.getCharacteristic(UUID_TEMP);
+        charNtc = await service.getCharacteristic(UUID_NTC);
+        for (let i = 0; i < 3; i++) charLeds[i] = await service.getCharacteristic(UUID_LED[i]);
+
+        for (const [label, ch] of [["NTC", charNtc], ["TEMP", charTemp]]) {
+          if (ch.properties.notify || ch.properties.indicate) {
+            await ch.startNotifications();
+            ch.addEventListener("characteristicvaluechanged", (ev) => {
+              handleTempValue(ev.target.value, label, `notify ${label}`);
+            });
+          }
+        }
+
+        connected = true;
+        setStatus("Connesso", "ok");
+        log("Connesso e sottoscritto alle notifiche.");
+        await readTemperatures();
+        await readLedStates();
+      } catch (err) {
+        // Se l'utente annulla il selettore, device resta null e si riparte da zero.
+        if (err.name === "NotFoundError" && !device?.gatt?.connected) device = null;
+        log(`Errore connessione: ${err.message}`);
+        setStatus("Errore", "err");
+        connected = false;
+      } finally {
+        busy = false;
+        refreshControls();
+      }
+    }
+
+    async function setLed(index, state) {
+      const ch = charLeds[index];
+      if (!ch || busy) return;
+      busy = true;
+      refreshControls();
+      try {
+        const payload = new Uint8Array([state ? 1 : 0]);
+        if (ch.properties.write && ch.writeValueWithResponse) {
+          await ch.writeValueWithResponse(payload);
+        } else if (ch.writeValueWithoutResponse) {
+          await ch.writeValueWithoutResponse(payload);
+        } else {
+          await ch.writeValue(payload);
+        }
+        renderLed(index, state);
+        log(`LED ${index + 1} -> ${state ? "ON" : "OFF"}`);
+      } catch (err) {
+        log(`Errore scrittura LED ${index + 1}: ${err.message}`);
+      } finally {
+        busy = false;
+        refreshControls();
+      }
+    }
+
+    el("btnConnect").addEventListener("click", connectBle);
+    el("btnDisconnect").addEventListener("click", () => {
+      if (device?.gatt?.connected) device.gatt.disconnect();
+    });
+    el("btnReadTemp").addEventListener("click", async () => {
+      if (busy) return;
+      busy = true; refreshControls();
+      try { await readTemperatures(); } finally { busy = false; refreshControls(); }
+    });
+    el("btnAllOff").addEventListener("click", async () => {
+      for (let i = 0; i < 3; i++) {
+        if (ledStates[i]) await setLed(i, 0);
+      }
+    });
+    for (let i = 0; i < 3; i++) {
+      el(`btnLed${i}`).addEventListener("click", () => setLed(i, ledStates[i] ? 0 : 1));
+    }
+    el("btnClearLog").addEventListener("click", () => { el("log").textContent = ""; });
+
+    window.addEventListener("beforeinstallprompt", (e) => {
+      e.preventDefault();
+      deferredInstallPrompt = e;
+      el("btnInstall").hidden = false;
+    });
+    el("btnInstall").addEventListener("click", async () => {
+      if (!deferredInstallPrompt) return;
+      deferredInstallPrompt.prompt();
+      await deferredInstallPrompt.userChoice;
+      deferredInstallPrompt = null;
+      el("btnInstall").hidden = true;
+    });
+
+    if ("serviceWorker" in navigator && window.isSecureContext) {
+      window.addEventListener("load", () => {
+        navigator.serviceWorker.register("./sw.js").catch((err) => {
+          log(`Service Worker non registrato: ${err.message}`);
+        });
+      });
+    }
+
+    refreshControls();
+  </script>
+</body>
+</html>
